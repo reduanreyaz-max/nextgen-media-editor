@@ -108,3 +108,5 @@ beat for exactly this reason.
 ## 📄 License
 
 MIT — free for everyone, forever. সবার জন্য ফ্রি, চিরদিনের জন্য। 💛
+
+- 🥁 `skills/beat-sync/` — #1 skill: 100/100 beat synchronization

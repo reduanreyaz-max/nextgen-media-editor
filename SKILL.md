@@ -18,6 +18,12 @@ zoom, framing), never a photocopy.** Say this plainly before starting.
 
 ## 1. Golden rules (never break these)
 
+0. **🥁 BEAT SYNC 100/100 — the #1 skill.** The video must match the
+   song beat exactly: every cut, flash, zoom and shake lands on a beat,
+   frame-accurate, verified mean offset < 30ms. Full recipe:
+   `skills/beat-sync/SKILL.md`. Never `shot = target / nseg` — that
+   division is what throws cuts off the grid (measured 83ms mean error).
+
 1. **Never copy copyrighted material.** Not the reference's music, footage,
    fonts, or watermark. Copy only style: tempo, cut pace, color, framing.
    Generate your own beat or use royalty-free music. Copying the song =

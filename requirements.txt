@@ -2,3 +2,5 @@ numpy>=1.24
 Pillow>=10.0
 # Optional, for YuNet face tracking (pipeline falls back without it):
 # opencv-python-headless>=4.8
+# Beat sync (#1 skill): precise beat grid; pipeline falls back without it
+librosa>=0.10
