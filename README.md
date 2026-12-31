@@ -86,7 +86,7 @@ self-check/iterate rule, copyright warnings, and limits.
 
 - `SKILL.md` — core reference style-copy skill (any AI)
 - `skills/reference-library/REFERENCES.md` — six measured references
-- **All viral edit types** (each `skills/<type>/SKILL.md`): ai-effects-edit, anime-edit, before-after-edit, birthday-edit, caption-style, cc-color-presets, css-html-motion, fan-edit, football-montage, gaming-edit, headbop-edit, islamic-edit, kinetic-typography, logo-animation, loop-edit, lyric-video, meme-edit, motion-graphics, movie-clip-edit, news-edit, panel-montage, phonk-edit, podcast-clip, product-ad, real-estate-edit, reference-library, shake-zoom-edit, template-edit, tutorial-edit, velocity-edit, vlog-edit, wedding-edit
+- **All viral edit types** (each `skills/<type>/SKILL.md`): ai-effects-edit, anime-edit, before-after-edit, birthday-edit, caption-style, cc-color-presets, css-html-motion, fan-edit, football-montage, gaming-edit, headbop-edit, islamic-edit, kinetic-typography, logo-animation, loop-edit, lyric-video, meme-edit, motion-graphics, movie-clip-edit, news-edit, panel-montage, phonk-edit, podcast-clip, product-ad, real-estate-edit, reference-library, shake-zoom-edit, tech-listicle-edit, template-edit, tutorial-edit, velocity-edit, vlog-edit, wedding-edit
 
 ## 🗺️ Roadmap
 

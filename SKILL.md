@@ -274,6 +274,8 @@ plus this root skill. "CSS editor" requests = cover BOTH
 - `skills/real-estate-edit/SKILL.md`
 - `skills/reference-library/SKILL.md`
 - `skills/shake-zoom-edit/SKILL.md`
+- `skills/tech-listicle-edit/SKILL.md` — secret-code/listicle tutorial
+  motion graphics (measured ref: Tanvir 360 Short, 2026-12-31)
 - `skills/template-edit/SKILL.md`
 - `skills/tutorial-edit/SKILL.md`
 - `skills/velocity-edit/SKILL.md`
