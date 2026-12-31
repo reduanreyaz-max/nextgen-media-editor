@@ -15,6 +15,7 @@ family; darkness lives at the edges (vignette), never over the subject.
 | 5 | Golden sepia vintage (@liciazk) | 70.4 | 17.9 | Strong warm sepia, olive muted greens, golden-brown skin, fast montage, no slow intro |
 | 6 | Glitch accent (Neymar glitch) | vivid center | high | RGB-split glitch, horizontal slice displacement, red laser-glow eyes (hand VFX), red streak flash at peak, square 1:1 |
 | 7 | HDR flash dribble (@mtsantxs Messi) | 144.3 | 21.2 | 3:4, dark portrait intro → bright washed HDR pitch, ~5s dribble segments, white flash burst every 8 beats (2 bars) at segment change, sparse cuts, no text |
+| 8 | Split-hook goal montage (@filhodosonhei2 Ronaldo) | 119.9 | 32.9 | 3:4, split-screen face+wide hook, ~11s uncut goal build-up, flash burst at goal, then 0.6s celebration beat montage, motion-blur smear, desaturated white fade end, BPM ~118 |
 
 ## Rules extracted
 
@@ -45,3 +46,7 @@ family; darkness lives at the edges (vignette), never over the subject.
   don't cut every beat — flash burst on the downbeat every 8 beats
   (2 bars) at segment changes. Brightness arc dark intro → bright body
   is a valid structure; measure both ends.
+- **Two-phase pacing (ref 8):** goal edits keep the build-up uncut
+  (~11s, split-screen face+wide hook), flash burst at the goal/peak,
+  then fast 0.5–0.7s beat montage for celebration only. Cutting the
+  build-up every beat kills the tension.
