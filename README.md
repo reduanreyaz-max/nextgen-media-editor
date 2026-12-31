@@ -81,6 +81,14 @@ self-check/iterate rule, copyright warnings, and limits.
 
 ---
 
+
+## 🧩 Skill library
+
+- `SKILL.md` — core reference style-copy skill (any AI)
+- `skills/football-montage/` — measured football edit families
+- `skills/reference-library/REFERENCES.md` — six measured references
+- `skills/lyric-video/`, `skills/caption-style/`, `skills/motion-graphics/` — roadmap skills
+
 ## 🗺️ Roadmap
 
 - [ ] Caption style copy (word-by-word karaoke, WhisperX)

@@ -38,14 +38,23 @@ def probe(path):
 
 
 def scene_cuts(path, threshold=0.35):
-    r = _run(["ffmpeg", "-v", "info", "-i", path, "-vf",
-              f"select='gt(scene,{threshold})',showinfo", "-f", "null", "-"], timeout=300)
-    cuts = [float(x) for x in re.findall(r"pts_time:([0-9.]+)", r.stderr)]
-    if len(cuts) < 3:
+    # Downscale + fps cap: much faster, and morph/zoom-blur transitions
+    # (ref 2, TikTok @phanx.ae Neymar edit) score below 0.35, so a
+    # high threshold alone reported only 3 shots for a 40s montage.
+    def _detect(th):
         r = _run(["ffmpeg", "-v", "info", "-i", path, "-vf",
-                  "select='gt(scene,0.25)',showinfo", "-f", "null", "-"], timeout=300)
-        cuts = [float(x) for x in re.findall(r"pts_time:([0-9.]+)", r.stderr)]
-    return sorted(set(round(c, 3) for c in cuts if c > 0.2))
+                  f"scale=270:-2,fps=15,select='gt(scene,{th})',showinfo",
+                  "-an", "-f", "null", "-"], timeout=300)
+        return [float(x) for x in re.findall(r"pts_time:([0-9.]+)", r.stderr)]
+    cuts = _detect(threshold)
+    if len(cuts) < 6:
+        cuts = _detect(0.22)
+    # dedupe flash-frame pairs / double detections <0.25s apart
+    out = []
+    for c in sorted(round(c, 3) for c in cuts if c > 0.2):
+        if not out or c - out[-1] > 0.25:
+            out.append(c)
+    return out
 
 
 def color_stats(path, duration):
@@ -218,7 +227,40 @@ def render_style_copy(ref_path, normal_path, out_path, title="", spec=None,
         raise ValueError("normal video too short")
     target = min(spec["duration"] or 15.0, max_dur, 20.0)
     target = max(target, 6.0)
-    shot = min(max(spec["median_shot"], 0.55), 1.6)
+    # Moody loop close-up preset (ref 3, TikTok @mauritsvd Neymar
+    # "Gata only", 2026-12-31): dark cinematic face close-ups, slow
+    # push-ins, loop-repeat structure, golden glow background, no text.
+    # Detected by dark mean luma + few hard cuts (slow dissolves make
+    # median_shot huge) + only mild warmth (vs golden-sepia preset).
+    moody_loop = (spec.get("brightness", 0.5) < 0.35
+                  and spec.get("warmth", 0) <= 0.12
+                  and spec.get("median_shot", 0) > 3.0)
+    # Loop-repeat blur preset (ref 4, TikTok @prodz_axp Neymar edit,
+    # 2026-12-31): long held shots + extreme face close-ups, second
+    # half repeats the best moments on the beat, motion/zoom-blur
+    # transitions, saturated HDR grade with deep blacks (YAVG 84.3,
+    # median_shot 3.68 because dissolves/blur hide cuts, BPM ~161).
+    loop_repeat = (not moody_loop
+                   and spec.get("median_shot", 0) > 2.5
+                   and spec.get("brightness", 0.5) >= 0.35
+                   and spec.get("bpm", 0) >= 140)
+    # Subject-pop loop preset (ref 2, TikTok @phanx.ae Neymar edit,
+    # 2026-12-31): long square loop, wide goal build-up then stylized
+    # portraits — desaturated/dark smoky background, subject color
+    # pops with glow outline, heavy motion blur + ghost trails,
+    # morph transitions, second half repeats best moments.
+    # YAVG 98.4 / SATAVG 21.2 (vs @owljr bright 115.6/25.0), BPM 126.
+    subject_pop = (not moody_loop and not loop_repeat
+                   and 0.38 <= spec.get("brightness", 0.5) < 0.47
+                   and spec.get("warmth", 0) < 0.06
+                   and 0.38 <= spec.get("saturation", 0.45) < 0.52
+                   and 110 <= spec.get("bpm", 0) <= 140
+                   and spec.get("duration", 0) >= 35)
+    spec["style_preset"] = ("moody_loop_closeup" if moody_loop else
+                            "loop_repeat_blur" if loop_repeat else
+                            "subject_pop_loop" if subject_pop else
+                            spec.get("style_preset", "bright_vivid"))
+    shot = min(max(spec["median_shot"], 0.55), 2.2 if moody_loop else 1.6)
     # beat-quantize shot length: nearest beat multiple
     beat = 60.0 / max(spec["bpm"], 60)
     shot = max(beat, round(shot / beat) * beat)
@@ -237,7 +279,7 @@ def render_style_copy(ref_path, normal_path, out_path, title="", spec=None,
         elif i == nseg // 3 + 2:
             speeds.append(0.75)         # peak: ball in, zoom holds
         elif i % 3 == 2:
-            speeds.append(1.25)         # speed ramp up
+            speeds.append(0.85 if moody_loop else 1.25)  # moody: no ramp-up
         else:
             speeds.append(1.0)
     # v2: face track + motion track + action peak (shot/goal moment)
@@ -278,6 +320,15 @@ def render_style_copy(ref_path, normal_path, out_path, title="", spec=None,
         start = min(max(best_t - need / 2, 0), max(ndur - need, 0))
         segs.append((round(start, 3), round(need, 3), speeds[i]))
 
+    if (loop_repeat or subject_pop) and nseg >= 9:
+        # ref 4 / ref 2 structure: final third loops earlier best moments again
+        # (same face/action clips return on the beat). Reuse the source
+        # window from a third earlier, keep this segment's speed.
+        third = nseg // 3
+        for i in range(nseg - third, nseg):
+            src = segs[i - third]
+            segs[i] = (src[0], segs[i][1], segs[i][2])
+
     # v3 color grade (2026-12-31, owner: v2 too dark; TikTok ref @owljr
     # Neymar edit YAVG 115.6 vs v2 output 78.5): bright vivid look —
     # lifted shadows (no black crush), brightness floor toward reference,
@@ -291,6 +342,53 @@ def render_style_copy(ref_path, normal_path, out_path, title="", spec=None,
              "rh=0.08:gh=0.02:bh=-0.06,"
              "unsharp=5:5:0.8:5:5:0.0,vignette=PI/5.5,"
              "noise=alls=3:allf=t+u")
+    # Golden-sepia vintage preset (ref 5, TikTok @liciazk Neymar
+    # "shape of you", 2026-12-31): reference itself is warm, muted and
+    # darker (YAVG 70.4, SATAVG 17.9) — sepia/golden grade, desaturated
+    # greens, stronger vignette. Detect from spec and grade that way
+    # instead of forcing the bright-vivid look.
+    if (spec.get("warmth", 0) > 0.12 and spec["saturation"] < 0.72
+            and spec.get("brightness", 0.5) < 0.42):
+        grade = ("curves=all='0/0.02 0.25/0.24 0.5/0.52 0.8/0.85 1/0.98',"
+                 "eq=saturation=0.82:contrast=1.08:brightness=0.01,"
+                 "colorbalance=rs=0.10:gs=0.03:bs=-0.12:rm=0.06:bm=-0.07:"
+                 "rh=0.12:gh=0.04:bh=-0.10,"
+                 "hue=h=-6,"
+                 "unsharp=5:5:0.7:5:5:0.0,vignette=PI/4.6,"
+                 "noise=alls=4:allf=t+u")
+    glow_op = 0.08
+    if subject_pop:
+        # Subject pops, background falls back: stronger contrast +
+        # vignette + glow, but brightness floor kept (ref YAVG 98.4 —
+        # moody, never as dark as the rejected v2 at 78.5).
+        grade = ("curves=all='0/0.03 0.18/0.19 0.5/0.54 0.82/0.91 1/1',"
+                 "eq=saturation=1.28:contrast=1.12:brightness=0.03,"
+                 "colorbalance=rs=0.02:gs=0.0:bs=-0.02:rm=0.01:bm=-0.01:"
+                 "rh=0.05:gh=0.01:bh=-0.04,"
+                 "unsharp=5:5:0.9:5:5:0.0,vignette=PI/4.8,"
+                 "noise=alls=3:allf=t+u")
+        glow_op = 0.14
+    if moody_loop:
+        # dark cinematic but face stays lit: lifted toe, strong contrast,
+        # warm golden highlights, teal-ish shadows, deep vignette, glow.
+        grade = ("curves=all='0/0.015 0.2/0.16 0.5/0.52 0.82/0.92 1/1',"
+                 "eq=saturation=0.98:contrast=1.14:brightness=0.02,"
+                 "colorbalance=rs=-0.02:gs=0.0:bs=0.04:rm=0.02:bm=-0.02:"
+                 "rh=0.10:gh=0.03:bh=-0.08,"
+                 "unsharp=5:5:0.9:5:5:0.0,vignette=PI/4.2,"
+                 "noise=alls=3:allf=t+u")
+        glow_op = 0.14
+    if loop_repeat:
+        # saturated HDR: deep blacks but lifted toe (never crush to the
+        # too-dark v2 look), neon greens, warm skin, strong clarity.
+        grade = ("curves=all='0/0.02 0.18/0.17 0.5/0.55 0.82/0.92 1/1',"
+                 f"eq=saturation={min(max(sat, 1.42), 1.6):.2f}:contrast=1.12:"
+                 f"brightness={max(bright, 0.02):.3f},"
+                 "colorbalance=rs=0.04:gs=0.01:bs=-0.04:rm=0.02:bm=-0.02:"
+                 "rh=0.07:gh=0.02:bh=-0.05,"
+                 "unsharp=5:5:1.0:5:5:0.0,vignette=PI/4.8,"
+                 "noise=alls=2:allf=t+u")
+        glow_op = 0.10
 
     parts, labels = [], []
     iw, ih = max(info["width"], 2), max(info["height"], 2)
@@ -349,7 +447,7 @@ def render_style_copy(ref_path, normal_path, out_path, title="", spec=None,
     # soft glow (reference bloom): blurred copy screened over graded base
     parts.append(f"[cat]{grade},split[base][glow]")
     parts.append("[glow]gblur=sigma=22,eq=brightness=0.02:saturation=1.2[glowb]")
-    post = "[base][glowb]blend=all_mode=screen:all_opacity=0.08"
+    post = f"[base][glowb]blend=all_mode=screen:all_opacity={glow_op}"
     if hook:
         post += (f",drawtext=fontfile='{font}':text='{hook}':fontsize=92:"
                  "fontcolor=white:borderw=6:bordercolor=black@0.85:"
@@ -359,6 +457,10 @@ def render_style_copy(ref_path, normal_path, out_path, title="", spec=None,
         ct = i * shot
         post += (f",drawbox=x=0:y=0:w=iw:h=ih:color=white@0.32:t=fill:"
                  f"enable='between(t,{ct:.3f},{ct + 0.05:.3f})'")
+        if loop_repeat:
+            # ref 4: horizontal motion-blur smear across the cut
+            post += (f",avgblur=sizeX=22:sizeY=1:"
+                     f"enable='between(t,{max(ct - 0.04, 0):.3f},{ct + 0.04:.3f})'")
     post += "[vout]"
     parts.append(post)
 
@@ -382,7 +484,8 @@ def render_style_copy(ref_path, normal_path, out_path, title="", spec=None,
         r = _run(cmd, timeout=900)
         if r.returncode != 0 or not os.path.exists(out_path):
             # retry without original audio (silent source)
-            parts2 = [p for p in parts if "[aorig]" not in p and "amix" not in p]
+            parts2 = [p for p in parts if "[aorig]" not in p and "amix" not in p
+                      and "[abeat]" not in p]
             parts2.append("[1:a]volume=0.9[aout]")
             cmd = ["ffmpeg", "-y", "-v", "error", "-i", normal_path, "-i", beat_path,
                    "-filter_complex", ";".join(parts2),

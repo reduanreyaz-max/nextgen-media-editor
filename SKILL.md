@@ -215,3 +215,20 @@ v3 close-up, bright, natural skin, peak zoom. Expect this; budget for it.
 ---
 
 *Made with love, given away free. যেন আর কারো কষ্ট না হয়। 💛*
+
+## 11. Reference library — six measured style families
+
+Full table and rules: `skills/reference-library/REFERENCES.md`.
+Per-type skills: `skills/football-montage/`, `skills/lyric-video/`,
+`skills/caption-style/`, `skills/motion-graphics/`.
+
+Families: bright vivid (YAVG 115.6, flash cuts), subject-pop loop
+(98.4, morph blur, square), moody loop close-up (80.1, dissolves),
+loop-repeat blur (84.3, motion smear), golden sepia (70.4, warm
+vintage), glitch accent (RGB split, red streak peak). Detect the
+family from measured brightness/saturation/warmth/cut pace/BPM and
+match it — never one fixed grade. Brightness floor, face fully in
+frame, peak punch-zoom slow-mo, loop-repeat final third, aspect as
+style, own beat only. These were learned from real user feedback:
+"color grading didn't happen, face is off-center, output is too
+dark, zoom fully at the shot moment" — each became a rule above.
