@@ -21,3 +21,6 @@ HyperFrames/GSAP or FFmpeg drawtext enable windows; ASS subtitles for karaoke.
 
 ## Limits / copyright
 Too fast = unreadable; max ~3 words/sec for body text.
+
+## ⚡ Snappy timing (mandatory)
+Entrances 0.15–0.30s easeOutBack/spring overshoot, start ON word/beat onset (<100ms), stagger 30–60ms, no slow fades, hold still after landing. See `skills/snappy-motion/SKILL.md`.

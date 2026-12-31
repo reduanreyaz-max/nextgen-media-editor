@@ -51,3 +51,6 @@ tracking, no beat grid; needs script + voice/TTS + images only.
 "Secret codes" (/proshot, /newbg…) are prompt tricks, not real app
 commands — never promise they work literally; present as prompt ideas.
 Keep claims truthful; demo results must be real outputs.
+
+## ⚡ Snappy timing (mandatory)
+Entrances 0.15–0.30s easeOutBack/spring overshoot, start ON word/beat onset (<100ms), stagger 30–60ms, no slow fades, hold still after landing. See `skills/snappy-motion/SKILL.md`.

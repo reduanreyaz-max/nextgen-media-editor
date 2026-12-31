@@ -24,6 +24,12 @@ zoom, framing), never a photocopy.** Say this plainly before starting.
    `skills/beat-sync/SKILL.md`. Never `shot = target / nseg` — that
    division is what throws cuts off the grid (measured 83ms mean error).
 
+0b. **⚡ SNAPPY MOTION — instant, on the word.** Every animated element
+   enters in 0.15–0.30s with easeOutBack/spring overshoot, starting ON
+   the word/beat onset (<100ms offset), stagger 30–60ms, no slow
+   fades, hold still after landing. Slow 0.5–1s fades are why edits
+   feel late/amateur. Full recipe: `skills/snappy-motion/SKILL.md`.
+
 1. **Never copy copyrighted material.** Not the reference's music, footage,
    fonts, or watermark. Copy only style: tempo, cut pace, color, framing.
    Generate your own beat or use royalty-free music. Copying the song =
@@ -274,6 +280,7 @@ plus this root skill. "CSS editor" requests = cover BOTH
 - `skills/real-estate-edit/SKILL.md`
 - `skills/reference-library/SKILL.md`
 - `skills/shake-zoom-edit/SKILL.md`
+- `skills/snappy-motion/SKILL.md`
 - `skills/tech-listicle-edit/SKILL.md` — secret-code/listicle tutorial
   motion graphics (measured ref: Tanvir 360 Short, 2026-12-31)
 - `skills/template-edit/SKILL.md`

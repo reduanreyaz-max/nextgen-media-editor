@@ -19,3 +19,6 @@ ASS subtitles, FFmpeg drawtext/subtitles, HyperFrames.
 
 ## Limits / copyright
 ASR errors especially Bengali names; show transcript before render.
+
+## ⚡ Snappy timing (mandatory)
+Entrances 0.15–0.30s easeOutBack/spring overshoot, start ON word/beat onset (<100ms), stagger 30–60ms, no slow fades, hold still after landing. See `skills/snappy-motion/SKILL.md`.
