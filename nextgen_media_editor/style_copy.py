@@ -1,0 +1,594 @@
+#!/usr/bin/env python3
+"""Reference style-copy engine for NextGen Media Editor Bot.
+
+Phase 1 core: analyze a reference video (cut pace, beat, color, aspect,
+text presence) into a StyleSpec, then render the user's normal video in
+that style: 9:16 crop, beat-synced cuts, slow-mo/speed ramps, zoom
+punch-ins, color grade, big hook text, generated beat (never copies the
+reference's copyrighted music).
+
+Stdlib + numpy + Pillow + ffmpeg only (light on the shared VM).
+"""
+import json
+import math
+import os
+import re
+import struct
+import subprocess
+import tempfile
+import wave
+
+FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+FONT_BN = "/usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf"
+
+
+def _run(cmd, timeout=600):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+
+def probe(path):
+    r = _run(["ffprobe", "-v", "error", "-show_entries",
+              "format=duration:stream=codec_type,width,height",
+              "-of", "json", path], timeout=60)
+    d = json.loads(r.stdout or "{}")
+    v = next((s for s in d.get("streams", []) if s.get("codec_type") == "video"), {})
+    return {"duration": float(d.get("format", {}).get("duration") or 0),
+            "width": int(v.get("width") or 0), "height": int(v.get("height") or 0),
+            "has_audio": any(s.get("codec_type") == "audio" for s in d.get("streams", []))}
+
+
+def scene_cuts(path, threshold=0.35):
+    r = _run(["ffmpeg", "-v", "info", "-i", path, "-vf",
+              f"select='gt(scene,{threshold})',showinfo", "-f", "null", "-"], timeout=300)
+    cuts = [float(x) for x in re.findall(r"pts_time:([0-9.]+)", r.stderr)]
+    if len(cuts) < 3:
+        r = _run(["ffmpeg", "-v", "info", "-i", path, "-vf",
+                  "select='gt(scene,0.25)',showinfo", "-f", "null", "-"], timeout=300)
+        cuts = [float(x) for x in re.findall(r"pts_time:([0-9.]+)", r.stderr)]
+    return sorted(set(round(c, 3) for c in cuts if c > 0.2))
+
+
+def color_stats(path, duration):
+    """Mean saturation / brightness / warmth from sampled frames."""
+    try:
+        import numpy as np
+        from PIL import Image
+    except Exception:
+        return {"saturation": 0.45, "brightness": 0.5, "warmth": 0.0, "text_guess": False}
+    sats, brs, warms, text_hits = [], [], [], 0
+    with tempfile.TemporaryDirectory() as td:
+        n = 8
+        for i in range(n):
+            t = duration * (i + 0.5) / n
+            fp = os.path.join(td, f"f{i}.png")
+            _run(["ffmpeg", "-y", "-v", "error", "-ss", str(t), "-i", path,
+                  "-frames:v", "1", "-vf", "scale=160:-2", fp], timeout=60)
+            if not os.path.exists(fp):
+                continue
+            im = np.asarray(Image.open(fp).convert("RGB"), dtype=float) / 255.0
+            mx, mn = im.max(axis=2), im.min(axis=2)
+            sats.append(float(((mx - mn) / np.maximum(mx, 1e-6)).mean()))
+            brs.append(float(mx.mean()))
+            warms.append(float(im[..., 0].mean() - im[..., 2].mean()))
+            # crude caption guess: high-contrast rows in bottom third
+            gray = im.mean(axis=2)
+            bottom = gray[int(gray.shape[0] * 0.72):, :]
+            if bottom.size and float((np.abs(np.diff(bottom, axis=0)) > 0.35).mean()) > 0.02:
+                text_hits += 1
+    if not sats:
+        return {"saturation": 0.45, "brightness": 0.5, "warmth": 0.0, "text_guess": False}
+    return {"saturation": round(sum(sats) / len(sats), 3),
+            "brightness": round(sum(brs) / len(brs), 3),
+            "warmth": round(sum(warms) / len(warms), 3),
+            "text_guess": text_hits >= 3}
+
+
+def estimate_bpm(path):
+    """Onset-energy peak interval -> BPM. Fallback 140."""
+    try:
+        import numpy as np
+        with tempfile.TemporaryDirectory() as td:
+            wav = os.path.join(td, "a.wav")
+            r = _run(["ffmpeg", "-y", "-v", "error", "-i", path, "-vn",
+                      "-ac", "1", "-ar", "22050", wav], timeout=120)
+            if r.returncode != 0 or not os.path.exists(wav):
+                return 140
+            w = wave.open(wav)
+            frames = w.readframes(w.getnframes())
+            sr = w.getframerate()
+            x = np.frombuffer(frames, dtype=np.int16).astype(float) / 32768.0
+        hop = 512
+        energy = np.array([float((x[i:i + hop] ** 2).mean())
+                           for i in range(0, max(len(x) - hop, 1), hop)])
+        onset = np.maximum(np.diff(energy), 0)
+        if len(onset) < 40 or onset.max() <= 0:
+            return 140
+        thresh = onset.mean() + 1.2 * onset.std()
+        peaks, last = [], -10
+        for i in range(1, len(onset) - 1):
+            if onset[i] > thresh and onset[i] >= onset[i - 1] and onset[i] >= onset[i + 1] \
+                    and i - last >= 8:
+                peaks.append(i)
+                last = i
+        if len(peaks) < 6:
+            return 140
+        intervals = np.diff(peaks) * hop / sr
+        intervals = intervals[(intervals > 0.25) & (intervals < 1.2)]
+        if len(intervals) < 4:
+            return 140
+        bpm = 60.0 / float(np.median(intervals))
+        while bpm < 90:
+            bpm *= 2
+        while bpm > 180:
+            bpm /= 2
+        return int(round(bpm))
+    except Exception:
+        return 140
+
+
+def analyze_reference(path):
+    info = probe(path)
+    dur = info["duration"]
+    cuts = scene_cuts(path)
+    bounds = [0.0] + cuts + [dur]
+    shots = [round(b - a, 3) for a, b in zip(bounds, bounds[1:]) if b - a > 0.15]
+    shots_sorted = sorted(shots) or [1.0]
+    median_shot = shots_sorted[len(shots_sorted) // 2]
+    stats = color_stats(path, dur)
+    spec = {
+        "duration": round(dur, 2),
+        "width": info["width"], "height": info["height"],
+        "vertical": info["height"] >= info["width"],
+        "cuts": cuts, "shot_count": len(shots),
+        "median_shot": round(median_shot, 3),
+        "bpm": estimate_bpm(path) if info["has_audio"] else 140,
+        **stats,
+    }
+    return spec
+
+
+def _closeup_scores(path, duration):
+    """[(time, score)] — skin-tone ratio + edge detail per 0.5s sample."""
+    try:
+        import numpy as np
+        from PIL import Image
+    except Exception:
+        return [(duration / 2, 0.0)]
+    out = []
+    with tempfile.TemporaryDirectory() as td:
+        r = _run(["ffmpeg", "-y", "-v", "error", "-i", path, "-vf",
+                  "fps=2,scale=160:-2", os.path.join(td, "f%04d.png")], timeout=300)
+        if r.returncode != 0:
+            return [(duration / 2, 0.0)]
+        for name in sorted(os.listdir(td)):
+            idx = int(name[1:5]) - 1
+            t = idx * 0.5 + 0.25
+            im = np.asarray(Image.open(os.path.join(td, name)).convert("RGB"),
+                            dtype=float) / 255.0
+            r_, g_, b_ = im[..., 0], im[..., 1], im[..., 2]
+            skin = ((r_ > 0.35) & (r_ > g_) & (g_ > b_) &
+                    (r_ - b_ > 0.08) & (r_ - b_ < 0.45)).mean()
+            gray = im.mean(axis=2)
+            detail = float(np.abs(np.diff(gray, axis=1)).mean())
+            out.append((round(t, 2), round(float(skin) * 2.2 + detail * 1.5, 4)))
+    return out or [(duration / 2, 0.0)]
+
+
+def _beat_wav(path, duration, bpm):
+    sr = 44100
+    beat = 60.0 / max(bpm, 60)
+    out = [0.0] * int(sr * duration)
+
+    def add(t, f, d, amp, decay):
+        s = int(t * sr)
+        for i in range(int(d * sr)):
+            if s + i < len(out):
+                out[s + i] += amp * math.sin(2 * math.pi * f * i / sr) * math.exp(-decay * i / sr)
+
+    t, n = 0.0, 0
+    while t < duration:
+        add(t, 55, 0.35, 0.9, 10)
+        add(t + beat / 2, 6500, 0.04, 0.10, 70)
+        if n % 2 == 1:
+            add(t, 190, 0.14, 0.32, 26)
+        add(t, [110, 110, 130.8, 98][(n // 4) % 4], beat * 0.9, 0.22, 4)
+        t += beat
+        n += 1
+    w = wave.open(path, "w")
+    w.setnchannels(1)
+    w.setsampwidth(2)
+    w.setframerate(sr)
+    w.writeframes(b"".join(struct.pack("<h", max(-32767, min(32767, int(x * 20000))))
+                            for x in out))
+    w.close()
+
+
+def _esc_text(s):
+    return (s.replace("\\", "").replace(":", "\\:").replace("'", "")
+             .replace("%", "\\%").replace("[", "").replace("]", ""))[:40]
+
+
+def render_style_copy(ref_path, normal_path, out_path, title="", spec=None,
+                      max_dur=20.0):
+    """Render normal_path in reference style. Returns StyleSpec dict."""
+    spec = spec or analyze_reference(ref_path)
+    info = probe(normal_path)
+    ndur = info["duration"]
+    if ndur < 2:
+        raise ValueError("normal video too short")
+    target = min(spec["duration"] or 15.0, max_dur, 20.0)
+    target = max(target, 6.0)
+    shot = min(max(spec["median_shot"], 0.55), 1.6)
+    # beat-quantize shot length: nearest beat multiple
+    beat = 60.0 / max(spec["bpm"], 60)
+    shot = max(beat, round(shot / beat) * beat)
+    nseg = max(6, int(round(target / shot)))
+    shot = target / nseg
+
+    # sample windows spread over the normal video, keep chronological order
+    speeds = []
+    for i in range(nseg):
+        if i == 0:
+            speeds.append(0.7)          # slow-mo opener (reference close-ups)
+        elif i == nseg // 3:
+            speeds.append(0.55)         # peak: approach
+        elif i == nseg // 3 + 1:
+            speeds.append(0.42)         # peak: slow-mo impact
+        elif i == nseg // 3 + 2:
+            speeds.append(0.75)         # peak: ball in, zoom holds
+        elif i % 3 == 2:
+            speeds.append(1.25)         # speed ramp up
+        else:
+            speeds.append(1.0)
+    # v2: face track + motion track + action peak (shot/goal moment)
+    faces = face_track(normal_path)
+    motion = motion_track(normal_path)
+    peak_t = peak_time(motion, faces, ndur)
+    peak_i = nseg // 3
+    scores = _closeup_scores(normal_path, ndur)
+    segs = []
+    used = []
+    for i in range(nseg):
+        need = shot * speeds[i]
+        if peak_i <= i <= peak_i + 2:
+            # peak moment across 3 segments: approach -> impact -> in-net
+            k = i - peak_i
+            base = peak_t - shot * speeds[peak_i] * 0.9
+            start = base + sum(shot * speeds[peak_i + j] for j in range(k))
+            start = min(max(start, 0), max(ndur - need, 0))
+            used.append(start + need / 2)
+            segs.append((round(start, 3), round(need, 3), speeds[i]))
+            continue
+        anchor = (i + 0.5) / nseg * ndur
+        # opener + post-peak celebration: prefer big-face moments
+        want_face = (i == 0) or (i > peak_i + 2 and i % 2 == 0)
+        best_t, best_s = anchor, -1e9
+        for t, sc in scores:
+            if any(abs(t - u) < 0.8 for u in used):
+                continue
+            s = sc - abs(t - anchor) / max(ndur, 1) * (0.30 if i < nseg//2 else 0.55)
+            f = _face_at(faces, t)
+            if f:
+                s += (1.6 if want_face else 0.5) * min(f[3] / 0.25, 1.0) - abs(f[1] - 0.5) * 0.7
+            elif want_face:
+                s -= 0.8
+            if s > best_s:
+                best_s, best_t = s, t
+        used.append(best_t)
+        start = min(max(best_t - need / 2, 0), max(ndur - need, 0))
+        segs.append((round(start, 3), round(need, 3), speeds[i]))
+
+    # v3 color grade (2026-12-31, owner: v2 too dark; TikTok ref @owljr
+    # Neymar edit YAVG 115.6 vs v2 output 78.5): bright vivid look —
+    # lifted shadows (no black crush), brightness floor toward reference,
+    # warm highlights, saturated greens/yellows, gentle vignette only.
+    sat = min(max(1.05 + spec["saturation"] * 0.7, 1.15), 1.55)
+    # brightness floor: never grade darker than reference mean luma
+    bright = min(max((spec.get("brightness", 0.45) - 0.38) * 0.35, 0.0), 0.06)
+    grade = ("curves=all='0/0.035 0.18/0.205 0.5/0.555 0.82/0.905 1/1',"
+             f"eq=saturation={sat:.2f}:contrast=1.06:brightness={bright:.3f},"
+             "colorbalance=rs=0.03:gs=0.005:bs=-0.035:rm=0.015:bm=-0.015:"
+             "rh=0.08:gh=0.02:bh=-0.06,"
+             "unsharp=5:5:0.8:5:5:0.0,vignette=PI/5.5,"
+             "noise=alls=3:allf=t+u")
+
+    parts, labels = [], []
+    iw, ih = max(info["width"], 2), max(info["height"], 2)
+    base_cw = min(iw, ih * 9 / 16)
+    for i, (start, need, speed) in enumerate(segs):
+        mid = start + need / 2
+        face = _face_at(faces, mid)
+        if peak_i <= i <= peak_i + 2:
+            # punch zoom-in close following action centroid, slow-mo impact
+            k = i - peak_i
+            cx0, cy0 = _track_at(motion, start + need * 0.25, (0.45, 0.38))
+            cy0 = min(max(cy0, 0.30), 0.46)
+            cx1, cy1 = _track_at(motion, start + need * 0.85, (cx0, cy0))
+            cy1 = min(max(cy1, 0.30), 0.46)
+            dur_out = need / speed
+            vf = (f"[0:v]trim=start={start}:duration={need},"
+                  f"setpts=(PTS-STARTPTS)/{speed},"
+                  f"scale=w=-2:h='1280*(1.10+1.05*({k}+t/{dur_out:.3f})/3)':eval=frame,"
+                  f"crop=720:1280:"
+                  f"x='min(max(iw*({cx0:.3f}+({cx1-cx0:.3f})*t/{dur_out:.3f})-360,0),iw-720)':"
+                  f"y='min(max(ih*({cy0:.3f}+({cy1-cy0:.3f})*t/{dur_out:.3f})-640,0),ih-1280)',"
+                  f"fps=30,setsar=1[v{i}]")
+        elif face and face[3] > 0.05:
+            # face-centered crop: face fully in frame, headroom, upper third
+            _, fcx, fcy, fw = face
+            crop_w = min(base_cw, max(fw * iw / 0.31, fw * iw * 2.1))
+            zoom = base_cw / max(crop_w, 60)
+            crop_h = ih / zoom
+            cx = min(max(fcx, crop_w / iw / 2), 1 - crop_w / iw / 2)
+            cy = min(max(fcy + crop_h / ih * 0.17, crop_h / ih / 2),
+                     1 - crop_h / ih / 2)
+            vf = (f"[0:v]trim=start={start}:duration={need},"
+                  f"setpts=(PTS-STARTPTS)/{speed},"
+                  f"crop=w='{base_cw:.1f}/{zoom:.3f}':h='ih/{zoom:.3f}'"
+                  f":x='iw*{cx:.4f}-out_w/2':y='ih*{cy:.4f}-out_h/2',"
+                  f"scale=720:1280:flags=lanczos,fps=30,setsar=1[v{i}]")
+        else:
+            zoom = 1.18 if i % 2 == 1 else 1.0
+            cx, cy = _track_at(motion, mid, (0.5, 0.42))
+            crop_w = base_cw / zoom
+            crop_h = ih / zoom
+            cx = min(max(cx, crop_w / iw / 2), 1 - crop_w / iw / 2)
+            cy = min(max(cy, crop_h / ih / 2), 1 - crop_h / ih / 2)
+            vf = (f"[0:v]trim=start={start}:duration={need},"
+                  f"setpts=(PTS-STARTPTS)/{speed},"
+                  f"crop=w='{base_cw:.1f}/{zoom}':h='ih/{zoom}'"
+                  f":x='iw*{cx:.4f}-out_w/2':y='ih*{cy:.4f}-out_h/2',"
+                  f"scale=720:1280:flags=lanczos,fps=30,setsar=1[v{i}]")
+        parts.append(vf)
+        labels.append(f"[v{i}]")
+    concat = "".join(labels) + f"concat=n={nseg}:v=1:a=0[cat]"
+    parts.append(concat)
+
+    hook = _esc_text(title) if title else ""
+    font = FONT_BN if any("\u0980" <= c <= "\u09ff" for c in hook) else FONT
+    # soft glow (reference bloom): blurred copy screened over graded base
+    parts.append(f"[cat]{grade},split[base][glow]")
+    parts.append("[glow]gblur=sigma=22,eq=brightness=0.02:saturation=1.2[glowb]")
+    post = "[base][glowb]blend=all_mode=screen:all_opacity=0.08"
+    if hook:
+        post += (f",drawtext=fontfile='{font}':text='{hook}':fontsize=92:"
+                 "fontcolor=white:borderw=6:bordercolor=black@0.85:"
+                 "x=(w-text_w)/2:y=h*0.10:enable='between(t,0,2.6)'")
+    # white flash on cuts (reference montage feel)
+    for i in range(1, nseg):
+        ct = i * shot
+        post += (f",drawbox=x=0:y=0:w=iw:h=ih:color=white@0.32:t=fill:"
+                 f"enable='between(t,{ct:.3f},{ct + 0.05:.3f})'")
+    post += "[vout]"
+    parts.append(post)
+
+    with tempfile.TemporaryDirectory() as td:
+        beat_path = os.path.join(td, "beat.wav")
+        lut_path = os.path.join(td, "grade.cube")
+        if write_hist_lut(ref_path, spec["duration"], normal_path, ndur, lut_path):
+            parts = [p.replace("[cat]curves=", f"[cat]lut3d=file='{lut_path}',curves=")
+                     for p in parts]
+        _beat_wav(beat_path, target + 0.5, spec["bpm"])
+        # original audio: whole-clip, trimmed, low under generated beat
+        parts.append(f"[0:a]atrim=0:{target},asetpts=PTS-STARTPTS,volume=0.30[aorig]")
+        parts.append("[1:a]volume=0.85[abeat]")
+        parts.append("[aorig][abeat]amix=inputs=2:duration=first:dropout_transition=0[aout]")
+        cmd = ["ffmpeg", "-y", "-v", "error", "-i", normal_path, "-i", beat_path,
+               "-filter_complex", ";".join(parts),
+               "-map", "[vout]", "-map", "[aout]",
+               "-t", str(target), "-c:v", "libx264", "-preset", "veryfast",
+               "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+               "-movflags", "+faststart", out_path]
+        r = _run(cmd, timeout=900)
+        if r.returncode != 0 or not os.path.exists(out_path):
+            # retry without original audio (silent source)
+            parts2 = [p for p in parts if "[aorig]" not in p and "amix" not in p]
+            parts2.append("[1:a]volume=0.9[aout]")
+            cmd = ["ffmpeg", "-y", "-v", "error", "-i", normal_path, "-i", beat_path,
+                   "-filter_complex", ";".join(parts2),
+                   "-map", "[vout]", "-map", "[aout]",
+                   "-t", str(target), "-c:v", "libx264", "-preset", "veryfast",
+                   "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+                   "-movflags", "+faststart", out_path]
+            r = _run(cmd, timeout=900)
+            if r.returncode != 0:
+                raise RuntimeError(f"style-copy render failed: {r.stderr[-800:]}")
+    spec = dict(spec)
+    spec["render"] = {"target_dur": round(target, 2), "segments": nseg,
+                      "shot_len": round(shot, 3), "speeds": speeds,
+                      "saturation_applied": round(sat, 2), "peak_time": round(peak_t, 2), "face_samples": len(faces)}
+    return spec
+
+
+# ---------- v2: face tracking, motion peak, histogram LUT grade ----------
+_ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+
+
+def _load_cv2():
+    try:
+        import cv2
+        return cv2
+    except Exception:
+        try:
+            import site
+            import sys
+            p = site.getusersitepackages()
+            if p not in sys.path:
+                sys.path.append(p)
+            import cv2
+            return cv2
+        except Exception:
+            return None
+
+
+def _sample_frames(path, fps, width=384):
+    """Yield (t, PIL RGB array float 0..1) sampled frames."""
+    import numpy as np
+    from PIL import Image
+    out = []
+    with tempfile.TemporaryDirectory() as td:
+        r = _run(["ffmpeg", "-y", "-v", "error", "-i", path, "-vf",
+                  f"fps={fps},scale={width}:-2", os.path.join(td, "f%04d.png")],
+                 timeout=300)
+        if r.returncode != 0:
+            return out
+        for name in sorted(os.listdir(td)):
+            idx = int(name[1:5]) - 1
+            im = np.asarray(Image.open(os.path.join(td, name)).convert("RGB"))
+            out.append(((idx + 0.5) / fps, im))
+    return out
+
+
+def face_track(path):
+    """[(t, cx, cy, fw)] normalized largest-face center/width per 0.25s.
+    YuNet DNN if available; empty list otherwise (caller falls back)."""
+    cv2 = _load_cv2()
+    model = os.path.join(_ASSETS, "face_detection_yunet_2023mar.onnx")
+    if cv2 is None or not os.path.exists(model):
+        return []
+    try:
+        det = cv2.FaceDetectorYN.create(model, "", (320, 320), 0.65, 0.3, 200)
+    except Exception:
+        return []
+    track = []
+    for t, im in _sample_frames(path, 4, 512):
+        h, w = im.shape[:2]
+        try:
+            det.setInputSize((w, h))
+            _, faces = det.detect(cv2.cvtColor(im, cv2.COLOR_RGB2BGR))
+        except Exception:
+            faces = None
+        if faces is None or len(faces) == 0:
+            continue
+        # largest face, but ignore tiny crowd faces (<3.5% width)
+        f = max(faces, key=lambda x: float(x[2]) * float(x[3]))
+        fw = float(f[2]) / w
+        if fw < 0.035:
+            continue
+        track.append((round(t, 2),
+                      round((float(f[0]) + float(f[2]) / 2) / w, 4),
+                      round((float(f[1]) + float(f[3]) / 2) / h, 4),
+                      round(fw, 4)))
+    return track
+
+
+def motion_track(path):
+    """[(t, cx, cy, energy)] motion centroid per 0.25s (frame diff)."""
+    import numpy as np
+    frames = _sample_frames(path, 4, 192)
+    out, prev = [], None
+    for t, im in frames:
+        gray = im.astype(float).mean(axis=2)
+        if prev is not None and prev.shape == gray.shape:
+            d = np.abs(gray - prev)
+            thr = max(float(d.mean()) + 1.5 * float(d.std()), 12.0)
+            mask = d > thr
+            if mask.sum() > 20:
+                ys, xs = np.nonzero(mask)
+                wts = d[mask]
+                cx = float((xs * wts).sum() / wts.sum()) / gray.shape[1]
+                cy = float((ys * wts).sum() / wts.sum()) / gray.shape[0]
+            else:
+                cx, cy = 0.5, 0.45
+            r_, g_, b_ = im[..., 0].astype(float), im[..., 1].astype(float), im[..., 2].astype(float)
+            green = float(((g_ > r_ + 18) & (g_ > b_ + 18)).mean())
+            out.append((round(t, 2), round(cx, 4), round(cy, 4),
+                        round(float(d.mean()), 2), round(green, 3)))
+        prev = gray
+    return out
+
+
+def peak_time(motion, faces, duration):
+    """Action peak: max smoothed motion energy where no large face is
+    on screen (wide action shot, e.g. the shot/goal moment)."""
+    if not motion:
+        return duration / 3
+    face_big = {round(t * 4) for t, cx, cy, fw in faces if fw > 0.12}
+    # wide action shots (pitch/field dominant) beat crowd/close-up motion
+    greens = [m[4] for m in motion if len(m) > 4]
+    green_cut = 0.30 if greens and max(greens) > 0.30 else -1
+    best_t, best_e = duration / 3, -1
+    for i, m in enumerate(motion):
+        t, cx, cy, e = m[:4]
+        if green_cut > 0 and (len(m) <= 4 or m[4] < green_cut):
+            continue
+        if t < 0.8 or t > duration - 0.8:
+            continue
+        if round(t * 4) in face_big:
+            continue
+        window = [m[3] for m in motion[max(0, i - 2):i + 3]]
+        # ignore scene-cut spikes (single huge frame)
+        smooth = sorted(window)[len(window) // 2]
+        if smooth > best_e:
+            best_e, best_t = smooth, t
+    return best_t
+
+
+def _track_at(track, t, default=(0.5, 0.42)):
+    if not track:
+        return default
+    near = min(track, key=lambda x: abs(x[0] - t))
+    if abs(near[0] - t) > 1.2:
+        return default
+    return near[1], near[2]
+
+
+def _face_at(faces, t):
+    near = [f for f in faces if abs(f[0] - t) <= 0.6]
+    return max(near, key=lambda f: f[3]) if near else None
+
+
+def _pixels(path, duration, n=14):
+    import numpy as np
+    from PIL import Image
+    chunks = []
+    with tempfile.TemporaryDirectory() as td:
+        for i in range(n):
+            t = duration * (i + 0.5) / n
+            fp = os.path.join(td, f"f{i}.png")
+            _run(["ffmpeg", "-y", "-v", "error", "-ss", str(t), "-i", path,
+                  "-frames:v", "1", "-vf", "scale=160:-2", fp], timeout=60)
+            if os.path.exists(fp):
+                chunks.append(np.asarray(Image.open(fp).convert("RGB"),
+                                         dtype=float).reshape(-1, 3) / 255.0)
+    return np.concatenate(chunks) if chunks else None
+
+
+def write_hist_lut(ref_path, ref_dur, normal_path, normal_dur, cube_path,
+                   strength=0.58, size=33):
+    """Per-channel histogram-matching LUT: normal colors -> reference
+    colors, blended toward identity by (1-strength). Returns True if ok."""
+    try:
+        import numpy as np
+        ref = _pixels(ref_path, ref_dur)
+        norm = _pixels(normal_path, normal_dur)
+        if ref is None or norm is None:
+            return False
+        # luminance CDF match (preserves hue/saturation, unlike
+        # per-channel match which desaturates), blended to identity
+        def lum(a):
+            return a @ np.array([0.2126, 0.7152, 0.0722])
+        qs = np.linspace(0, 1, 257)
+        src_q = np.quantile(lum(norm), qs)
+        dst_q = np.quantile(lum(ref), qs)
+        xs = np.linspace(0, 1, 256)
+        lum_map = np.interp(xs, src_q, dst_q)
+        # small channel-mean shift toward reference palette
+        shift = (ref.mean(axis=0) - norm.mean(axis=0)) * 0.35
+        maps = []
+        for c in range(3):
+            maps.append(np.clip(xs + shift[c], 0, 1))  # placeholder, replaced below
+        with open(cube_path, "w") as fh:
+            fh.write(f"LUT_3D_SIZE {size}\n")
+            for b in range(size):
+                for g in range(size):
+                    for r in range(size):
+                        rgb = np.array([r, g, b], float) / (size - 1)
+                        L = max(float(rgb @ np.array([0.2126, 0.7152, 0.0722])), 1e-4)
+                        target = (1 - strength) * L + strength * float(
+                            np.interp(L, np.linspace(0, 1, 256), lum_map))
+                        out = np.clip(rgb * (target / L) + shift * strength * L, 0, 1)
+                        fh.write(f"{out[0]:.5f} {out[1]:.5f} {out[2]:.5f}\n")
+        return True
+    except Exception:
+        return False
