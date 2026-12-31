@@ -14,6 +14,7 @@ family; darkness lives at the edges (vignette), never over the subject.
 | 4 | Loop-repeat blur (@prodz_axp) | 84.3 | vivid | Wide pitch vs extreme close-up contrast, motion-blur smear transitions, loop final third, deep blacks, neon green |
 | 5 | Golden sepia vintage (@liciazk) | 70.4 | 17.9 | Strong warm sepia, olive muted greens, golden-brown skin, fast montage, no slow intro |
 | 6 | Glitch accent (Neymar glitch) | vivid center | high | RGB-split glitch, horizontal slice displacement, red laser-glow eyes (hand VFX), red streak flash at peak, square 1:1 |
+| 7 | HDR flash dribble (@mtsantxs Messi) | 144.3 | 21.2 | 3:4, dark portrait intro → bright washed HDR pitch, ~5s dribble segments, white flash burst every 8 beats (2 bars) at segment change, sparse cuts, no text |
 
 ## Rules extracted
 
@@ -39,3 +40,8 @@ family; darkness lives at the edges (vignette), never over the subject.
   (face landmarks), say so honestly.
 - **Music:** every reference track is copyrighted. Copy BPM/beat only,
   synthesize or license your own audio.
+
+- **Bar-level flash (ref 7):** when footage is one continuous skill run,
+  don't cut every beat — flash burst on the downbeat every 8 beats
+  (2 bars) at segment changes. Brightness arc dark intro → bright body
+  is a valid structure; measure both ends.
