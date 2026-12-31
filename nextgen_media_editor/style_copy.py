@@ -239,11 +239,13 @@ def render_style_copy(ref_path, normal_path, out_path, title="", spec=None,
     # 2026-12-31): long held shots + extreme face close-ups, second
     # half repeats the best moments on the beat, motion/zoom-blur
     # transitions, saturated HDR grade with deep blacks (YAVG 84.3,
-    # median_shot 3.68 because dissolves/blur hide cuts, BPM ~161).
+    # BPM ~161; median_shot 1.47 with current downscaled detector,
+    # longer than @owljr fast montage 0.93).
     loop_repeat = (not moody_loop
-                   and spec.get("median_shot", 0) > 2.5
-                   and spec.get("brightness", 0.5) >= 0.35
-                   and spec.get("bpm", 0) >= 140)
+                   and spec.get("median_shot", 0) >= 1.2
+                   and spec.get("brightness", 0.5) >= 0.42
+                   and spec.get("saturation", 0) >= 0.48
+                   and spec.get("bpm", 0) >= 150)
     # Subject-pop loop preset (ref 2, TikTok @phanx.ae Neymar edit,
     # 2026-12-31): long square loop, wide goal build-up then stylized
     # portraits — desaturated/dark smoky background, subject color
@@ -452,6 +454,13 @@ def render_style_copy(ref_path, normal_path, out_path, title="", spec=None,
         post += (f",drawtext=fontfile='{font}':text='{hook}':fontsize=92:"
                  "fontcolor=white:borderw=6:bordercolor=black@0.85:"
                  "x=(w-text_w)/2:y=h*0.10:enable='between(t,0,2.6)'")
+    # beat shake on cuts (velocity/phonk feel): 0.10s crop-offset shake,
+    # amplitude decays; face stays in frame (small amp, then scale back)
+    if nseg > 1:
+        wins = "+".join(
+            f"between(t,{i*shot:.3f},{i*shot+0.10:.3f})" for i in range(1, nseg))
+        post += (f",crop=700:1244:x='10+8*sin(t*90)*({wins})'"
+                 f":y='18+6*cos(t*80)*({wins})',scale=720:1280")
     # white flash on cuts (reference montage feel)
     for i in range(1, nseg):
         ct = i * shot

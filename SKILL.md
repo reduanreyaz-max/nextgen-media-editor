@@ -232,3 +232,53 @@ frame, peak punch-zoom slow-mo, loop-repeat final third, aspect as
 style, own beat only. These were learned from real user feedback:
 "color grading didn't happen, face is off-center, output is too
 dark, zoom fully at the shot moment" — each became a rule above.
+
+
+## 12. All viral edit skills (2026 library)
+
+Every viral edit type has its own recipe file. Load the matching one
+plus this root skill. "CSS editor" requests = cover BOTH
+`cc-color-presets` (CC = color correction) and `css-html-motion`
+(HTML/CSS/GSAP HyperFrames motion graphics).
+
+- `skills/ai-effects-edit/SKILL.md`
+- `skills/anime-edit/SKILL.md`
+- `skills/before-after-edit/SKILL.md`
+- `skills/birthday-edit/SKILL.md`
+- `skills/caption-style/SKILL.md`
+- `skills/cc-color-presets/SKILL.md`
+- `skills/css-html-motion/SKILL.md`
+- `skills/fan-edit/SKILL.md`
+- `skills/football-montage/SKILL.md`
+- `skills/gaming-edit/SKILL.md`
+- `skills/headbop-edit/SKILL.md`
+- `skills/islamic-edit/SKILL.md`
+- `skills/kinetic-typography/SKILL.md`
+- `skills/logo-animation/SKILL.md`
+- `skills/loop-edit/SKILL.md`
+- `skills/lyric-video/SKILL.md`
+- `skills/meme-edit/SKILL.md`
+- `skills/motion-graphics/SKILL.md`
+- `skills/movie-clip-edit/SKILL.md`
+- `skills/news-edit/SKILL.md`
+- `skills/panel-montage/SKILL.md`
+- `skills/phonk-edit/SKILL.md`
+- `skills/podcast-clip/SKILL.md`
+- `skills/product-ad/SKILL.md`
+- `skills/real-estate-edit/SKILL.md`
+- `skills/reference-library/SKILL.md`
+- `skills/shake-zoom-edit/SKILL.md`
+- `skills/template-edit/SKILL.md`
+- `skills/tutorial-edit/SKILL.md`
+- `skills/velocity-edit/SKILL.md`
+- `skills/vlog-edit/SKILL.md`
+- `skills/wedding-edit/SKILL.md`
+- `skills/reference-library/REFERENCES.md` — six measured style families
+
+2026 trend notes baked into recipes: velocity speed-ramps are the #1
+engine (slow hold -> snap on bass hit), phonk edits, fan/AMV/movie
+clip edits, CapCut-style beat templates, multi-panel beat montages,
+headbop loops, word-highlight captions (most viewing is muted),
+glitch/RGB-split transitions, loop-repeat endings. Trend formats
+change weekly; the evergreen core is beat + velocity + grade +
+framing + hook in first 2 seconds.

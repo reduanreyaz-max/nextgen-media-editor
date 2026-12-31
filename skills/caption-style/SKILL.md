@@ -1,7 +1,21 @@
-# Skill: Caption style-copy (roadmap)
+---
+name: caption-style
+description: Caption style-copy — viral short-form editing recipe. Use with root SKILL.md.
+---
 
-Status: Phase 2. Planned: faster-whisper/Groq Whisper transcript →
-WhisperX word-level timing → karaoke highlight matching reference
-font size/position/color (read via frame analysis + optional Gemini
-Vision) → burn-in via HyperFrames/FFmpeg drawtext. Bengali: correct
-spelling with an LLM pass; show transcript for approval before render.
+# Skill: Caption style-copy
+
+**Hook / structure:** Word-by-word karaoke, highlight color, readable on mute
+
+## Recipe
+faster-whisper/Groq transcript, WhisperX word timing, match reference font size/position/color via frame analysis, burn-in, Bengali correction pass, safe zones above platform UI.
+
+## Tools / implementation
+ASS subtitles, FFmpeg drawtext/subtitles, HyperFrames.
+
+## Universal rules
+- Brightness floor, subject fully in frame, cuts on beat, self-check iterate 2-3 renders, final only.
+- Own/royalty-free audio only; never copy reference music/footage/fonts.
+
+## Limits / copyright
+ASR errors especially Bengali names; show transcript before render.
