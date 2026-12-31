@@ -21,3 +21,12 @@ FFmpeg crop follow zoom, drawtext step numbers, setpts speed.
 
 ## Limits / copyright
 Readable text size on phone; accurate steps.
+
+## Variant: proof-first free-offer tutorial (FB ref 2026-12-31)
+Hook = proof/balance card zoom first 0-3s with green $ value text, no intro.
+Light cream grid background, phone screen-recording in rounded shadow card,
+punch-zoom to tap targets with orange tap dot, kinetic word captions
+(black pill bottom + orange/white keyword side pills), question typewriter card,
+proof repeated, honest-limit warning card (red), comment-keyword CTA end card
+with fake comment box typing. Captions sync to voiceover, not music beat.
+Verify offer truth first: credits are not cash; never promise sellable value.
